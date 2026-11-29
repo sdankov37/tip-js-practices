@@ -98,8 +98,119 @@ test('debug reset доступен только при явном включен
   });
 });
 
-test.todo('POST отклоняет неверный media type, пустой и сломанный JSON');
-test.todo('валидация отклоняет неизвестное поле и несуществующую категорию без изменения данных');
-test.todo('405 содержит Allow, а OPTIONS возвращает CORS-заголовки');
-test.todo('SQLSTATE внешнего ключа и соединения переводятся в безопасные ошибки API');
-test.todo('гонка удаления между requireTask и PATCH возвращает 404');
+test('POST отклоняет неверный media type, пустой и сломанный JSON', async () => {
+  await withApi({ store: createFakeStore() }, async (origin) => {
+    const wrongType = await request(origin, '/api/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: '{"title":"X"}',
+    });
+    assert.equal(wrongType.response.status, 415);
+    assert.equal(wrongType.body.error.code, 'UNSUPPORTED_MEDIA_TYPE');
+
+    const empty = await request(origin, '/api/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '',
+    });
+    assert.equal(empty.response.status, 400);
+    assert.equal(empty.body.error.code, 'INVALID_JSON');
+
+    const broken = await request(origin, '/api/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"title": ',
+    });
+    assert.equal(broken.response.status, 400);
+    assert.equal(broken.body.error.code, 'INVALID_JSON');
+  });
+});
+
+test('валидация отклоняет неизвестное поле и несуществующую категорию без изменения данных', async () => {
+  await withApi({ store: createFakeStore() }, async (origin) => {
+    const before = await request(origin, '/api/tasks');
+    const count = before.body.data.length;
+
+    const unknownField = await request(
+      origin,
+      '/api/tasks',
+      json({ title: 'X', priority: 'low', categoryId: 1, extra: true }),
+    );
+    assert.equal(unknownField.response.status, 400);
+    assert.equal(unknownField.body.error.code, 'VALIDATION_ERROR');
+    assert.equal(unknownField.body.error.details.extra, 'Неизвестное или запрещённое поле.');
+
+    const missingCategory = await request(
+      origin,
+      '/api/tasks',
+      json({ title: 'X', priority: 'low', categoryId: 99 }),
+    );
+    assert.equal(missingCategory.response.status, 400);
+    assert.equal(missingCategory.body.error.code, 'VALIDATION_ERROR');
+    assert.equal(missingCategory.body.error.details.categoryId, 'Категория не найдена.');
+
+    const after = await request(origin, '/api/tasks');
+    assert.equal(after.body.data.length, count);
+  });
+});
+
+test('405 содержит Allow, а OPTIONS возвращает CORS-заголовки', async () => {
+  await withApi({ store: createFakeStore() }, async (origin) => {
+    const notAllowed = await request(origin, '/api/tasks', { method: 'PUT' });
+    assert.equal(notAllowed.response.status, 405);
+    assert.equal(notAllowed.body.error.code, 'METHOD_NOT_ALLOWED');
+    assert.equal(notAllowed.response.headers.get('allow'), 'GET, HEAD, POST, OPTIONS');
+
+    const options = await request(origin, '/api/tasks', {
+      method: 'OPTIONS',
+      headers: { 'Access-Control-Request-Method': 'POST' },
+    });
+    assert.equal(options.response.status, 204);
+    assert.equal(options.response.headers.get('access-control-allow-origin'), '*');
+    assert.equal(
+      options.response.headers.get('access-control-allow-methods'),
+      'GET, HEAD, POST, PATCH, DELETE, OPTIONS',
+    );
+    assert.equal(options.body, null);
+  });
+});
+
+test('SQLSTATE внешнего ключа и соединения переводятся в безопасные ошибки API', async () => {
+  const store = createFakeStore();
+  store.createTask = async () => {
+    throw Object.assign(new Error('database detail'), { code: '23503' });
+  };
+  await withApi({ store }, async (origin) => {
+    const fkViolation = await request(
+      origin,
+      '/api/tasks',
+      json({ title: 'X', priority: 'low', categoryId: 1 }),
+    );
+    assert.equal(fkViolation.response.status, 400);
+    assert.equal(fkViolation.body.error.code, 'VALIDATION_ERROR');
+    assert.ok(!JSON.stringify(fkViolation.body).includes('database detail'));
+    assert.ok(!JSON.stringify(fkViolation.body).includes('23503'));
+  });
+
+  const brokenStore = createFakeStore();
+  brokenStore.listTasks = async () => {
+    throw Object.assign(new Error('connection refused'), { code: '08006' });
+  };
+  await withApi({ store: brokenStore }, async (origin) => {
+    const unavailable = await request(origin, '/api/tasks');
+    assert.equal(unavailable.response.status, 503);
+    assert.equal(unavailable.body.error.code, 'DATABASE_UNAVAILABLE');
+    assert.ok(!JSON.stringify(unavailable.body).includes('connection refused'));
+    assert.ok(!JSON.stringify(unavailable.body).includes('08006'));
+  });
+});
+
+test('гонка удаления между requireTask и PATCH возвращает 404', async () => {
+  const store = createFakeStore();
+  store.updateTask = async () => null;
+  await withApi({ store }, async (origin) => {
+    const answer = await request(origin, '/api/tasks/4', json({ title: 'Новое' }, 'PATCH'));
+    assert.equal(answer.response.status, 404);
+    assert.equal(answer.body.error.code, 'TASK_NOT_FOUND');
+  });
+});

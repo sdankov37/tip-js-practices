@@ -45,7 +45,26 @@ test('UPDATE использует фиксированный порядок не
   );
 });
 
-test.todo('escapeLikePattern экранирует %, _ и обратную косую черту');
-test.todo('SELECT не помещает пользовательский q в SQL-текст');
-test.todo('UPDATE одного completed сохраняет значение false');
-test.todo('UPDATE отклоняет пустой и неизвестный набор изменений');
+test('escapeLikePattern экранирует %, _ и обратную косую черту', () => {
+  assert.equal(escapeLikePattern('100%_\\'), '100\\%\\_\\\\');
+});
+
+test('SELECT не помещает пользовательский q в SQL-текст', () => {
+  const q = "'; DROP TABLE public.tasks; --";
+  const query = buildListTasksQuery({ ...empty, q });
+  assert.ok(!query.text.includes(q));
+  assert.doesNotMatch(query.text, /DROP TABLE/i);
+  assert.match(compact(query.text), /title ILIKE \$1 ESCAPE '\\'/i);
+  assert.equal(query.values[0], `%${escapeLikePattern(q)}%`);
+});
+
+test('UPDATE одного completed сохраняет значение false', () => {
+  const query = buildUpdateTaskQuery(7, { completed: false });
+  assert.deepEqual(query.values, [false, 7]);
+  assert.match(compact(query.text), /SET completed = \$1 WHERE id = \$2 RETURNING/i);
+});
+
+test('UPDATE отклоняет пустой и неизвестный набор изменений', () => {
+  assert.throws(() => buildUpdateTaskQuery(7, {}), /хотя бы одно поле/);
+  assert.throws(() => buildUpdateTaskQuery(7, { id: 1 }), /Неизвестное поле/);
+});
