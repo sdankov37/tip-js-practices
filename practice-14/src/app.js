@@ -1,8 +1,10 @@
 import express from 'express';
 import { createRouter } from './routes.js';
 import { ApiError, errorHandler } from './errors.js';
+import { createHealthRouter } from './health.js';
+import { requestLogger } from './logger.js';
 
-export function createApp({ store, enableDebugReset = false } = {}) {
+export function createApp({ store, enableDebugReset = false, releaseVersion, logger } = {}) {
   if (!store) {
     throw new TypeError('Для приложения требуется хранилище.');
   }
@@ -24,6 +26,10 @@ export function createApp({ store, enableDebugReset = false } = {}) {
     }
     next();
   });
+  if (logger) {
+    app.use(requestLogger({ logger }));
+  }
+  app.use('/health', createHealthRouter({ store, releaseVersion }));
   app.use('/api', createRouter(store, { enableDebugReset }));
   app.use((req, res, next) => next(new ApiError(404, 'ROUTE_NOT_FOUND', 'Маршрут не найден.')));
   app.use(errorHandler);

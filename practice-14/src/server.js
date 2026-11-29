@@ -1,45 +1,87 @@
 import { createApp } from './app.js';
 import { readConfig } from './config.js';
 import { createPool } from './db.js';
+import { createShutdown } from './lifecycle.js';
+import { createLogger } from './logger.js';
 import { createPostgresStore } from './store.js';
+
+const DEFAULT_SHUTDOWN_TIMEOUT_MS = 10_000;
+
+function fail(message, logger) {
+  const entry = {
+    timestamp: new Date().toISOString(),
+    level: 'error',
+    event: 'startup_failed',
+    message,
+  };
+  if (logger) {
+    logger.error({ event: 'startup_failed', message });
+  } else {
+    process.stdout.write(`${JSON.stringify(entry)}\n`);
+  }
+  process.exitCode = 1;
+}
 
 let pool;
 let server;
-
-async function shutdown(signal) {
-  console.log(`\nПолучен ${signal}. Завершение работы...`);
-  if (server) {
-    await new Promise((resolve) => server.close(resolve));
-  }
-  if (pool) {
-    await pool.end();
-  }
-}
+let logger;
 
 try {
   const config = readConfig();
+  logger = createLogger({
+    level: config.logLevel,
+    output: (line) => process.stdout.write(line),
+  });
+
   pool = createPool(config.connectionString);
   const store = createPostgresStore(pool);
-  await store.ping();
-  server = createApp({ store, enableDebugReset: config.enableDebugReset }).listen(
-    config.port,
-    '127.0.0.1',
-    () => {
-      console.log(`API ПР12: http://127.0.0.1:${config.port}/api`);
-      console.log('Хранилище: PostgreSQL. Остановка: Ctrl+C.');
-    },
-  );
+  const app = createApp({
+    store,
+    enableDebugReset: config.enableDebugReset,
+    releaseVersion: config.releaseVersion,
+    logger,
+  });
+
+  server = app.listen(config.port, config.host, () => {
+    logger.info({
+      event: 'server_started',
+      host: config.host,
+      port: config.port,
+      version: config.releaseVersion,
+    });
+  });
+
   server.on('error', (error) => {
-    console.error(error.code === 'EADDRINUSE' ? `Порт ${config.port} занят.` : error.message);
+    logger.error({
+      event: 'server_error',
+      message: error.code === 'EADDRINUSE' ? `Порт ${config.port} занят.` : error.message,
+    });
     process.exitCode = 1;
+    pool?.end().catch(() => {});
+  });
+
+  const shutdown = createShutdown({
+    server,
+    pool,
+    logger,
+    timeoutMs: DEFAULT_SHUTDOWN_TIMEOUT_MS,
   });
   for (const signal of ['SIGINT', 'SIGTERM']) {
-    process.once(signal, () => shutdown(signal).then(() => process.exit(0)));
+    process.once(signal, () => {
+      logger.info({ event: 'shutdown_started', signal });
+      shutdown(signal).then(
+        () => {
+          process.exitCode = 0;
+        },
+        (error) => {
+          logger.error({ event: 'shutdown_failed', message: error.message });
+          process.exitCode = 1;
+        },
+      );
+    });
   }
 } catch (error) {
-  console.error(`API не запущен: ${error.message}`);
-  if (pool) {
-    await pool.end().catch(() => {});
-  }
+  fail(error.message, logger);
+  pool?.end().catch(() => {});
   process.exitCode = 1;
 }
