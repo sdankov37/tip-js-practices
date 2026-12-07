@@ -83,7 +83,9 @@ test('reset выполняет транзакцию одним client и осв�
   assert.ok(calls.some(call => /DELETE FROM public\.tasks/i.test(call.text)));
   assert.ok(calls.some(call => /INSERT INTO public\.categories/i.test(call.text)));
   assert.ok(calls.some(call => /INSERT INTO public\.tasks/i.test(call.text)));
-  assert.ok(calls.filter(call => /setval/i.test(call.text)).length >= 2);
+  const seed = calls.find(call => /INSERT INTO public\.categories/i.test(call.text));
+  assert.match(seed.text, /ALTER TABLE public\.categories ALTER COLUMN id RESTART WITH/i);
+  assert.match(seed.text, /ALTER TABLE public\.tasks ALTER COLUMN id RESTART WITH/i);
   assert.equal(released, true);
 });
 
@@ -94,7 +96,7 @@ test('reset откатывает ошибку и освобождает client',
   const client = {
     async query(text) {
       calls.push(text);
-      if (calls.length === 3) throw failure;
+      if (/INSERT INTO public\.tasks/i.test(text)) throw failure;
       return result();
     },
     release() { released = true; },

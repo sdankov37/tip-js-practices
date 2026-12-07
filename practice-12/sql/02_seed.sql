@@ -18,13 +18,12 @@ INSERT INTO public.tasks (id, title, completed, priority, category_id) VALUES
 (31, 'Сверить отчёт', true, 'low', 3),
 (34, 'Провести рефакторинг клиента', false, 'high', 2);
 
-SELECT setval(
-  pg_get_serial_sequence('public.categories', 'id'),
-  (SELECT max(id) FROM public.categories),
-  true
-);
-SELECT setval(
-  pg_get_serial_sequence('public.tasks', 'id'),
-  (SELECT max(id) FROM public.tasks),
-  true
-);
+-- RESTART откатывается вместе со строками, если транзакция сброса не завершилась.
+DO $$
+BEGIN
+  EXECUTE format('ALTER TABLE public.categories ALTER COLUMN id RESTART WITH %s',
+    (SELECT max(id)::bigint + 1 FROM public.categories));
+  EXECUTE format('ALTER TABLE public.tasks ALTER COLUMN id RESTART WITH %s',
+    (SELECT max(id)::bigint + 1 FROM public.tasks));
+END;
+$$;

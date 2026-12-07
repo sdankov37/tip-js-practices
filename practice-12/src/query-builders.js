@@ -1,5 +1,3 @@
-import { notImplemented } from './errors.js';
-
 export const taskColumns = `
   id,
   title,
@@ -13,19 +11,49 @@ export function escapeLikePattern(value) {
   return value.replace(/[\\%_]/g, '\\$&');
 }
 
-export function buildListTasksQuery(filters) {
-  // TODO: вернуть { text, values }.
-  // Добавлять только фиксированные SQL-фрагменты, а значения передавать через
-  // $1, $2, ... . Условия: completed, priority, category_id и буквальный q.
-  // Для q: title ILIKE $n ESCAPE '\\', значение `%${escapeLikePattern(q)}%`.
-  // Результат должен содержать taskColumns и завершаться ORDER BY id.
-  return notImplemented('buildListTasksQuery');
+export function buildListTasksQuery({ completed, priority, categoryId, q }) {
+  const conditions = [];
+  const values = [];
+
+  for (const [column, value] of [['completed', completed], ['priority', priority], ['category_id', categoryId]]) {
+    if (value != null) {
+      values.push(value);
+      conditions.push(`${column} = $${values.length}`);
+    }
+  }
+  if (q) {
+    values.push(`%${escapeLikePattern(q)}%`);
+    conditions.push(`title ILIKE $${values.length} ESCAPE '\\'`);
+  }
+
+  const where = conditions.length ? ` WHERE ${conditions.join(' AND ')}` : '';
+  return { text: `SELECT ${taskColumns} FROM public.tasks${where} ORDER BY id`, values };
 }
 
+const updateColumns = {
+  title: 'title',
+  completed: 'completed',
+  priority: 'priority',
+  categoryId: 'category_id',
+};
+
 export function buildUpdateTaskQuery(id, changes) {
-  // TODO: вернуть { text, values } для UPDATE public.tasks.
-  // Разрешённый фиксированный порядок: title, completed, priority, categoryId.
-  // categoryId отображается в category_id. В values сначала идут изменяемые
-  // значения, последним — id. Завершить WHERE id = $n RETURNING taskColumns.
-  return notImplemented('buildUpdateTaskQuery');
+  const keys = Object.keys(changes);
+  if (!keys.length) throw new TypeError('Нужно указать хотя бы одно поле для изменения.');
+  if (keys.some(key => !Object.hasOwn(updateColumns, key))) {
+    throw new TypeError('Неизвестное поле для изменения.');
+  }
+
+  const assignments = [];
+  const values = [];
+  for (const [field, column] of Object.entries(updateColumns)) {
+    if (Object.hasOwn(changes, field)) {
+      assignments.push(`${column} = $${values.push(changes[field])}`);
+    }
+  }
+  values.push(id);
+  return {
+    text: `UPDATE public.tasks SET ${assignments.join(', ')} WHERE id = $${values.length} RETURNING ${taskColumns}`,
+    values,
+  };
 }

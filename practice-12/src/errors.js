@@ -7,10 +7,6 @@ export class ApiError extends Error {
   }
 }
 
-export function notImplemented(name) {
-  throw new ApiError(501, 'NOT_IMPLEMENTED', `Не реализовано: ${name}`);
-}
-
 function databaseError(error) {
   if (error instanceof ApiError) return error;
   if (error?.code === '23503') {
