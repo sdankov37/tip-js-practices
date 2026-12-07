@@ -49,6 +49,8 @@ npm ci
 npm start
 ```
 
+Чтобы вывести задачи из `public.tasks` в терминал, выполните `npm run list:tasks` из `practice-12`. Node.js загружает `DATABASE_URL` из `.env` и выполняет запрос через `store.listTasks()`. Команда выводит все строки по `id` и их количество. Для неё достаточно работающего PostgreSQL с созданной таблицей `public.tasks`.
+
 Для React-клиента ПР8 во втором терминале перейти в `practice-08`, задать `VITE_API_URL=http://127.0.0.1:5505/api` и выполнить `npm ci`, затем `npm run dev`. Учебный API ПР8 и сервер ПР10 на том же порту должны быть остановлены. Для проверки preview используются `npm run build` и `npm run preview`.
 
 `npm run check:db` и `npm test` с настроенным `DATABASE_URL` запускают DB-тест, который вызывает `reset` до и после сценария и заменяет содержимое `public.tasks` и `public.categories`. Для этих прогонов нужна отдельная тестовая база. `npm test` без `DATABASE_URL` запускает проверки без PostgreSQL. `npm run example` записывает задачу и читает её через store, поэтому его также следует выполнять в учебной базе.
